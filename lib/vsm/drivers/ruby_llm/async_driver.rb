@@ -37,6 +37,8 @@ module VSM
                   config.openai_api_key = ENV['OPENAI_API_KEY']
                 when :anthropic
                   config.anthropic_api_key = ENV['ANTHROPIC_API_KEY']
+                when :ollama
+                  config.ollama_api_base = ENV['OLLAMA_API_BASE'] || 'http://localhost:11434'
                 end
               end
 

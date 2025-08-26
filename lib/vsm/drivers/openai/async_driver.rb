@@ -39,12 +39,26 @@ module VSM
                 $stderr.puts "openai => tools count: #{tool_list.size}"
               end
 
+              if ENV["VSM_DEBUG_STREAM"] == "1"
+                $stderr.puts "openai => Making request to #{@base}/chat/completions"
+                $stderr.puts "openai => Request body: #{req_body}"
+              end
+
               response = internet.post("#{@base}/chat/completions", headers, req_body)
+
+              if ENV["VSM_DEBUG_STREAM"] == "1"
+                $stderr.puts "openai <= Response status: #{response.status}"
+                $stderr.puts "openai <= Response headers: #{response.headers}"
+              end
 
               if response.status != 200
                 body = response.read
-                warn "openai HTTP #{response.status}: #{body}"
-                emit.call(:assistant_final, "")
+                error_message = "OpenAI API Error #{response.status}: #{body}"
+                warn error_message
+                if ENV["VSM_DEBUG_STREAM"] == "1"
+                  $stderr.puts "openai <= Error body: #{body}"
+                end
+                emit.call(:assistant_final, "I encountered an API error: #{error_message}")
                 return :done
               end
 
@@ -52,8 +66,23 @@ module VSM
               text_buffer = +""
               tc_partial  = Hash.new { |h,k| h[k] = { id: nil, name: nil, args_str: +"" } }
 
+              if ENV["VSM_DEBUG_STREAM"] == "1"
+                $stderr.puts "openai <= Starting response body iteration..."
+              end
+
+              chunk_count = 0
               response.body.each do |chunk|
+                chunk_count += 1
                 buffer << chunk
+                
+                # Debug logging for chunks
+                if ENV["VSM_DEBUG_STREAM"] == "1"
+                  $stderr.puts "openai <= chunk ##{chunk_count}: #{chunk.length} bytes"
+                end
+                
+                # Yield control every few chunks to prevent blocking
+                Async::Task.current.sleep(0) if chunk_count % 5 == 0
+                
                 while (line = extract_sse_line!(buffer))
                   next if line.empty? || line.start_with?(":")
                   next unless line.start_with?("data:")
@@ -101,6 +130,10 @@ module VSM
                     end
                   end
                 end
+              end
+              
+              if ENV["VSM_DEBUG_STREAM"] == "1"
+                $stderr.puts "openai <= Response body iteration completed. Total chunks: #{chunk_count}"
               end
           ensure
             internet.close
