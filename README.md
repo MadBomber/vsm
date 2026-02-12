@@ -165,6 +165,28 @@ ruby quickstart.rb
 # Tool> you said: hello
 ```
 
+## Project Generator (CLI)
+
+Scaffold a new VSM app with a ChatTTY interface:
+
+```bash
+gem install vsm   # or build/install locally
+vsm new my_agent
+cd my_agent
+bundle install
+bundle exec exe/my-agent
+```
+
+Options:
+- `--with-llm openai|anthropic|gemini` — choose LLM provider (default: openai)
+- `--model <name>` — default model
+- `--git` — initialize git and commit
+- `--bundle` — run `bundle install`
+- `--path <dir>` — target directory (default: `./<name>`)
+- `--force` — overwrite an existing non-empty directory
+
+Generated layout mirrors the `airb` example: an `Organism.build` to assemble the capsule, a default `ChatTTY` port, and a sample `echo` tool ready to extend.
+
 ## Building a Real Agent
 
 For a real agent with LLM integration:
@@ -224,6 +246,37 @@ Your `MyLLMIntelligence` would:
 - **Ports**: clean ingress/egress adapters for CLI/TUI/HTTP/MCP/etc.
 - **Observability**: append‑only JSONL ledger you can feed into a UI later
 - **POODR/SOLID**: small objects, high cohesion, low coupling
+
+## Meta Tools
+
+VSM includes a set of read‑only meta tools you can attach to any capsule to inspect its structure and code:
+
+- `meta_summarize_self` — Summarize the current capsule including roles and tools
+- `meta_list_tools` — List all tools available in the organism (descriptors and paths)
+- `meta_explain_tool` — Show code and context for a specific tool
+- `meta_explain_role` — Explain a role implementation for a capsule, with source snippets
+
+Attach them when building your capsule:
+
+```ruby
+capsule = VSM::DSL.define(:my_agent) do
+  identity     klass: VSM::Identity,     args: { identity: "my_agent" }
+  governance   klass: VSM::Governance
+  coordination klass: VSM::Coordination
+  intelligence klass: VSM::Intelligence
+  monitoring   klass: VSM::Monitoring
+  operations do
+    meta_tools  # registers the four meta tools above on this capsule
+  end
+end
+```
+
+Example calls:
+
+- `meta_summarize_self {}` → high‑level snapshot and counts
+- `meta_list_tools {}` → array of tools with descriptors
+- `meta_explain_tool { "tool": "some_tool" }` → code snippet + descriptor
+- `meta_explain_role { "role": "coordination" }` → role class, constructor args, source locations, and code blocks
 
 ## Core Concepts
 
@@ -350,6 +403,91 @@ Start everything:
 VSM::Runtime.start(capsule, ports: [MyPort.new(capsule:)])
 ```
 
+### Built-in Ports
+
+- `VSM::Ports::ChatTTY` — A generic, customizable chat terminal UI. Safe to run alongside MCP stdio; prefers `IO.console` so it won’t pollute stdout.
+- `VSM::Ports::MCP::ServerStdio` — Exposes your capsule as an MCP server on stdio implementing `tools/list` and `tools/call`.
+
+Enable them:
+
+```ruby
+require "vsm/ports/chat_tty"
+require "vsm/ports/mcp/server_stdio"
+
+ports = [
+  VSM::Ports::MCP::ServerStdio.new(capsule: capsule),  # machine IO (stdio)
+  VSM::Ports::ChatTTY.new(capsule: capsule)            # human IO (terminal)
+]
+VSM::Runtime.start(capsule, ports: ports)
+```
+
+### MCP Client (reflect and wrap tools)
+
+Reflect tools from an external MCP server and expose them as local tools using the DSL. This uses a tiny stdio JSON‑RPC client under the hood.
+
+```ruby
+require "vsm/dsl_mcp"
+
+cap = VSM::DSL.define(:mcp_client) do
+  identity     klass: VSM::Identity,    args: { identity: "mcp_client", invariants: [] }
+  governance   klass: VSM::Governance
+  coordination klass: VSM::Coordination
+  intelligence klass: VSM::Intelligence # or your own
+  monitoring   klass: VSM::Monitoring
+  operations do
+    # Prefix helps avoid name collisions
+    mcp_server :smith, cmd: "smith-server --stdio", prefix: "smith_", include: %w[search read]
+  end
+end
+```
+
+See `examples/06_mcp_mount_reflection.rb` and `examples/07_connect_claude_mcp.rb`.
+
+Note: Many MCP servers speak LSP-style `Content-Length` framing on stdio. The
+current minimal transport uses NDJSON for simplicity. If a server hangs or
+doesn't respond, switch the transport to LSP framing in `lib/vsm/mcp/jsonrpc.rb`.
+
+### Customizing ChatTTY
+
+You can customize ChatTTY via options or by subclassing to override only the banner and rendering methods, while keeping the input loop.
+
+```ruby
+class FancyTTY < VSM::Ports::ChatTTY
+  def banner(io)
+    io.puts "\e[95m\n ███  CUSTOM CHAT  ███\n\e[0m"
+  end
+
+  def render_out(m)
+    super # or implement your own formatting
+  end
+end
+
+VSM::Runtime.start(capsule, ports: [FancyTTY.new(capsule: capsule, prompt: "Me> ")])
+```
+
+See `examples/08_custom_chattty.rb`.
+
+### LLM-driven MCP tools
+
+Use an LLM driver (e.g., OpenAI) to automatically call tools reflected from an MCP server:
+
+```ruby
+driver = VSM::Drivers::OpenAI::AsyncDriver.new(api_key: ENV.fetch("OPENAI_API_KEY"), model: ENV["AIRB_MODEL"] || "gpt-4o-mini")
+cap = VSM::DSL.define(:mcp_with_llm) do
+  identity     klass: VSM::Identity,     args: { identity: "mcp_with_llm", invariants: [] }
+  governance   klass: VSM::Governance
+  coordination klass: VSM::Coordination
+  intelligence klass: VSM::Intelligence, args: { driver: driver, system_prompt: "Use tools when helpful." }
+  monitoring   klass: VSM::Monitoring
+  operations do
+    mcp_server :server, cmd: ["claude","mcp","serve"]  # reflect tools
+  end
+end
+VSM::Runtime.start(cap, ports: [VSM::Ports::ChatTTY.new(capsule: cap)])
+```
+
+See `examples/09_mcp_with_llm_calls.rb`.
+
 ## Observability
 
 VSM ships a tiny Monitoring role that writes an append‑only JSONL ledger:
@@ -363,6 +501,12 @@ VSM ships a tiny Monitoring role that writes an append‑only JSONL ledger:
 ```
 
 Use it to power a TUI/HTTP "Lens" later. Because everything flows over the bus, you get consistent events across nested capsules and sub‑agents.
+
+### MCP and ChatTTY Coexistence
+
+- MCP stdio port only reads stdin and writes strict JSON to stdout.
+- ChatTTY prefers `IO.console` or falls back to stderr and disables input if no TTY.
+- You can run both in the same process: machine protocol on stdio, human UI on the terminal.
 
 ## Writing an Intelligence
 

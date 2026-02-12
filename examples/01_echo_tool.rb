@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 $LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
 require "vsm"
+require "vsm/ports/chat_tty"
+require "securerandom"
 
 class EchoTool < VSM::ToolCapsule
   tool_name "echo"
@@ -44,27 +46,6 @@ cap = VSM::DSL.define(:demo) do
   end
 end
 
-# Simple CLI port
-class StdinPort < VSM::Port
-  def loop
-    sid = SecureRandom.uuid
-    print "You: "
-    while (line = $stdin.gets&.chomp)
-      @capsule.bus.emit VSM::Message.new(kind: :user, payload: line, meta: { session_id: sid })
-      @capsule.roles[:coordination].wait_for_turn_end(sid)
-      print "You: "
-    end
-  end
-
-  def render_out(msg)
-    case msg.kind
-    when :assistant
-      puts "\nBot: #{msg.payload}"
-    when :tool_result
-      puts "\nTool> #{msg.payload}"
-    end
-  end
-end
-
-VSM::Runtime.start(cap, ports: [StdinPort.new(capsule: cap)])
-
+# Use the built-in, customizable ChatTTY port
+banner = ->(io) { io.puts "\e[96mEcho demo\e[0m — type 'echo: hello' (Ctrl-C to exit)" }
+VSM::Runtime.start(cap, ports: [VSM::Ports::ChatTTY.new(capsule: cap, banner: banner)])

@@ -20,6 +20,8 @@ require_relative "vsm/tool/descriptor"
 require_relative "vsm/tool/acts_as_tool"
 require_relative "vsm/tool/capsule"
 
+require_relative "vsm/meta"
+
 require_relative "vsm/executors/fiber_executor"
 require_relative "vsm/executors/thread_executor"
 
@@ -34,6 +36,14 @@ require_relative "vsm/drivers/gemini/async_driver"
 require_relative "vsm/drivers/family"
 
 require_relative "vsm/lens"
+
+# Optional/built-in ports and MCP integration
+require_relative "vsm/ports/chat_tty"
+require_relative "vsm/ports/mcp/server_stdio"
+require_relative "vsm/mcp/jsonrpc"
+require_relative "vsm/mcp/client"
+require_relative "vsm/mcp/remote_tool_capsule"
+require_relative "vsm/dsl_mcp"
 
 module Vsm
   class Error < StandardError; end
